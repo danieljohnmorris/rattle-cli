@@ -207,7 +207,7 @@ impl Command {
             let b0 = if tb.len() > 0 { tb[0] } else { 0 };
             let b1 = if tb.len() > 1 { tb[1] } else { 0 };
             let tlen: u32 = if tb.len() > 0x7fff_ffff { 0x7fff_ffff } else { tb.len() as u32 };
-            let kind = classify_token(b0, b1, tlen, after_dd);
+            let kind = classify_token(b0, b1, tlen, after_dd & 1);
 
             if kind == TOK_TERMINATOR {
                 after_dd = 1;

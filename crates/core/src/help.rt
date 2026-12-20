@@ -118,7 +118,9 @@ impl Command {
                 s = s.saturating_add(1);
             }
         }
-        let reg_total = (self.args.len() as u32).saturating_add(self.subcommands.len() as u32);
+        let args_u32 = if self.args.len() > 0x7fff_ffff { 0x7fff_ffffu32 } else { self.args.len() as u32 };
+        let subs_u32 = if self.subcommands.len() > 0x7fff_ffff { 0x7fff_ffffu32 } else { self.subcommands.len() as u32 };
+        let reg_total = args_u32.saturating_add(subs_u32);
         let ren_total = rendered_args.saturating_add(rendered_subs);
         let _ = help_coverage_complete(reg_total, ren_total);
         out
