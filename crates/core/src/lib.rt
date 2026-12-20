@@ -1,0 +1,17 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rattle_cli` — Zero-dependency, `#![total]` AnTT-verified CLI & subcommand parser (`clap` for Rattle).
+
+pub mod help;
+pub mod laws;
+pub mod parser;
+pub mod spec;
+
+pub use laws::{
+    FlagRegStep, StepResult, TOK_LONG, TOK_POSITIONAL, TOK_SHORT, TOK_TERMINATOR,
+    classify_token, help_coverage_complete, parser_step, register_flag_state,
+    required_args_satisfied, short_flag_slot,
+};
+pub use parser::{Matches, ParseError};
+pub use spec::{Arg, ArgKind, Command};

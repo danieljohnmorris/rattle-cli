@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnTT Proofs — rattle-cli v0.1.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="stack-bar"><div class="stack-bar-inner"><span class="stack-brand">Rattle Verified Stack</span><nav class="stack-links"><a href="https://danieljohnmorris.github.io/rattle-async/">rattle-async</a><a href="https://danieljohnmorris.github.io/rattle-cli/" class="active">rattle-cli</a><a href="https://danieljohnmorris.github.io/rattle-tls/">rattle-tls</a><a href="https://danieljohnmorris.github.io/rattle-h2/">rattle-h2</a><a href="https://maraca.dev">maraca.dev</a></nav></div></div>
+  <header class="site-header"><div class="header-inner"><a class="logo" href="index.html"><span>rattle-cli</span><span class="logo-ver">v0.1.0</span></a><nav class="nav-links"><a href="index.html">Overview</a><a href="tutorial.html">Guide</a><a href="proofs.html" class="current">AnTT Proofs</a><a href="https://github.com/danieljohnmorris/rattle-cli" class="nav-cta">GitHub</a></nav></div></header>
+  <main class="container prose">
+    <section class="hero"><h1>Machine-checked CLI proofs</h1><p class="lead">Five proved invariants in <code>verify_cli.rt</code> (`#![total]`, 0 axioms, 0 holes) guarded by five automated negative mutation tests across all three targets.</p></section>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Proved Law</th><th>Contract</th><th>Negative Mutation Guard</th></tr></thead>
+        <tbody>
+          <tr><td><code>parser_step</code></td><td>Strictly advances <code>next_pos &gt; pos</code> and shrinks <code>remaining &lt; len - pos</code></td><td><code>parser-non-terminating</code> (rejected)</td></tr>
+          <tr><td><code>register_flag_bit</code></td><td>Detects duplicate short-flag slot in 64-bit bitmap without overwriting</td><td><code>duplicate-short-flag-allowed</code> (rejected)</td></tr>
+          <tr><td><code>required_args_satisfied</code></td><td>Returns <code>1</code> iff <code>(required &amp; present) == required</code></td><td><code>missing-required-returns-ok</code> (rejected)</td></tr>
+          <tr><td><code>classify_token</code></td><td>Post-<code>--</code> is always positional; pre-<code>--</code> dash flag is never positional</td><td><code>dashdash-ignored</code> (rejected)</td></tr>
+          <tr><td><code>help_coverage_complete</code></td><td>Returns <code>1</code> iff every registered arg &amp; subcommand is rendered</td><td><code>help-drops-arg</code> (rejected)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+  <footer class="site-footer"><div class="footer-inner"><div><strong>rattle-cli v0.1.0</strong> · Apache-2.0</div><div class="footer-stack"><a href="index.html">Overview</a><a href="tutorial.html">Guide</a></div></div></footer>
+</body>
+</html>

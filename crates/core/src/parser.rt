@@ -1,0 +1,275 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Pure zero-OS-dependency CLI parser calling AnTT-proved `laws` directly (`parser_step`,
+//! `classify_token`, `required_args_satisfied`).
+
+use crate::laws::{
+    TOK_LONG, TOK_POSITIONAL, TOK_SHORT, TOK_TERMINATOR, classify_token, parser_step,
+    required_args_satisfied,
+};
+use crate::spec::{ArgKind, Command};
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum ParseError {
+    UnknownFlag(String),
+    MissingValue(String),
+    MissingRequired(String),
+    UnknownSubcommand(String),
+    UnexpectedPositional(String),
+    HelpRequested(String),
+    VersionRequested(String),
+    InvalidSchema(String),
+}
+
+#[derive(Clone, Drop)]
+struct ArgMatch { id: String, count: usize, values: Vec<String> }
+
+/// Parsed CLI results returned by `Command::try_parse`.
+#[derive(Clone, Drop)]
+pub struct Matches {
+    entries: Vec<ArgMatch>,
+    sub_name: Option<String>,
+    sub_matches: Option<Box<Matches>>,
+}
+
+impl Matches {
+    pub fn get_flag(&self, id: &str) -> bool { self.get_count(id) > 0 }
+
+    pub fn get_count(&self, id: &str) -> usize {
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            if self.entries[i].id.as_str() == id { return self.entries[i].count; }
+            i += 1;
+        }
+        0
+    }
+
+    pub fn get_one(&self, id: &str) -> Option<&str> {
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            if self.entries[i].id.as_str() == id {
+                let n = self.entries[i].values.len();
+                if n > 0 { return Some(self.entries[i].values[n - 1].as_str()); }
+                return None;
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn get_many(&self, id: &str) -> Vec<String> {
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            if self.entries[i].id.as_str() == id { return self.entries[i].values.clone(); }
+            i += 1;
+        }
+        Vec::new()
+    }
+
+    pub fn subcommand_name(&self) -> Option<&str> {
+        match self.sub_name { Some(ref s) => Some(s.as_str()), None => None }
+    }
+
+    pub fn subcommand_matches(&self) -> Option<&Matches> {
+        match self.sub_matches { Some(ref b) => Some(&**b), None => None }
+    }
+}
+
+fn find_long(cmd: &Command, name: &str) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < cmd.args.len() {
+        if let Some(ref l) = cmd.args[i].long {
+            if l.as_str() == name { return Some(i); }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_short(cmd: &Command, ch: u8) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < cmd.args.len() {
+        if cmd.args[i].short == Some(ch) { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+fn find_subcommand(cmd: &Command, name: &str) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < cmd.subcommands.len() {
+        if cmd.subcommands[i].name.as_str() == name { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+fn split_eq(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'=' {
+            return Some((&s[..i], &s[i + 1..]));
+        }
+        i += 1;
+    }
+    None
+}
+
+impl Command {
+    /// Parse an argv slice (excluding program name `argv[0]`).
+    #[partial]
+    pub fn try_parse(&self, tokens: &[String]) -> Result<Matches, ParseError> {
+        if let Err(msg) = self.validate() { return Err(ParseError::InvalidSchema(msg)); }
+        self.parse_inner(tokens, 0)
+    }
+
+    /// Parse string-slice literals cleanly in tests and examples.
+    #[partial]
+    pub fn try_parse_strs(&self, raw: &[&str]) -> Result<Matches, ParseError> {
+        let mut owned: Vec<String> = Vec::with_capacity(raw.len());
+        let mut i: usize = 0;
+        while i < raw.len() { owned.push(String::from(raw[i])); i += 1; }
+        self.try_parse(owned.as_slice())
+    }
+
+    #[partial]
+    fn parse_inner(&self, tokens: &[String], depth: u32) -> Result<Matches, ParseError> {
+        if depth > 16 { return Err(ParseError::InvalidSchema(String::from("subcommand nesting exceeded"))); }
+        let mut entries: Vec<ArgMatch> = Vec::with_capacity(self.args.len());
+        let mut pos_indices: Vec<usize> = Vec::new();
+        let mut req_total: u32 = 0;
+        let mut i: usize = 0;
+        while i < self.args.len() {
+            entries.push(ArgMatch { id: self.args[i].id.clone(), count: 0, values: Vec::new() });
+            if self.args[i].kind == ArgKind::Positional { pos_indices.push(i); }
+            if self.args[i].required { req_total = req_total.saturating_add(1); }
+            i += 1;
+        }
+
+        let len_u32: u32 = if tokens.len() > 0x7fff_ffff { 0x7fff_ffff } else { tokens.len() as u32 };
+        let mut pos: u32 = 0;
+        let mut after_dd: u8 = 0;
+        let mut pos_cursor: usize = 0;
+        let mut sub_name: Option<String> = None;
+        let mut sub_matches: Option<Box<Matches>> = None;
+
+        while pos < len_u32 {
+            let tok = tokens[pos as usize].as_str();
+            let tb = tok.as_bytes();
+            let b0 = if tb.len() > 0 { tb[0] } else { 0 };
+            let b1 = if tb.len() > 1 { tb[1] } else { 0 };
+            let tlen: u32 = if tb.len() > 0x7fff_ffff { 0x7fff_ffff } else { tb.len() as u32 };
+            let kind = classify_token(b0, b1, tlen, after_dd);
+
+            if kind == TOK_TERMINATOR {
+                after_dd = 1;
+                pos = parser_step(pos, len_u32, 1).next_pos;
+                continue;
+            }
+            if kind == TOK_LONG {
+                let body = &tok[2..];
+                if body == "help" { return Err(ParseError::HelpRequested(self.render_help())); }
+                if body == "version" { return Err(ParseError::VersionRequested(self.render_version())); }
+                let (name, inline_val) = match split_eq(body) {
+                    Some((k, v)) => (k, Some(v)),
+                    None => (body, None),
+                };
+                let Some(ai) = find_long(self, name) else { return Err(ParseError::UnknownFlag(String::from(tok))); };
+                if self.args[ai].kind == ArgKind::Flag {
+                    if inline_val.is_some() { return Err(ParseError::UnknownFlag(String::from(tok))); }
+                    entries[ai].count += 1;
+                    pos = parser_step(pos, len_u32, 1).next_pos;
+                } else if let Some(v) = inline_val {
+                    entries[ai].count += 1;
+                    entries[ai].values.push(String::from(v));
+                    pos = parser_step(pos, len_u32, 1).next_pos;
+                } else {
+                    if pos + 1 >= len_u32 { return Err(ParseError::MissingValue(String::from(tok))); }
+                    entries[ai].count += 1;
+                    entries[ai].values.push(tokens[(pos + 1) as usize].clone());
+                    pos = parser_step(pos, len_u32, 2).next_pos;
+                }
+                continue;
+            }
+            if kind == TOK_SHORT {
+                let body = &tok[1..];
+                let bb = body.as_bytes();
+                let mut k: usize = 0;
+                let mut consumed: u32 = 1;
+                while k < bb.len() {
+                    let ch = bb[k];
+                    if ch == b'h' { return Err(ParseError::HelpRequested(self.render_help())); }
+                    if ch == b'V' { return Err(ParseError::VersionRequested(self.render_version())); }
+                    let Some(ai) = find_short(self, ch) else { return Err(ParseError::UnknownFlag(String::from(tok))); };
+                    if self.args[ai].kind == ArgKind::Flag {
+                        entries[ai].count += 1;
+                        k += 1;
+                    } else {
+                        if k + 1 < bb.len() {
+                            let rest = if bb[k + 1] == b'=' { &body[k + 2..] } else { &body[k + 1..] };
+                            entries[ai].count += 1;
+                            entries[ai].values.push(String::from(rest));
+                        } else {
+                            if pos + 1 >= len_u32 { return Err(ParseError::MissingValue(String::from(tok))); }
+                            entries[ai].count += 1;
+                            entries[ai].values.push(tokens[(pos + 1) as usize].clone());
+                            consumed = 2;
+                        }
+                        break;
+                    }
+                }
+                pos = parser_step(pos, len_u32, consumed).next_pos;
+                continue;
+            }
+            // TOK_POSITIONAL: check subcommands first when before `--` and no positionals matched yet
+            if after_dd == 0 && !self.subcommands.is_empty() && pos_cursor == 0 {
+                if let Some(si) = find_subcommand(self, tok) {
+                    let rest = &tokens[(pos as usize) + 1..];
+                    let sub_m = self.subcommands[si].parse_inner(rest, depth + 1)?;
+                    sub_name = Some(self.subcommands[si].name.clone());
+                    sub_matches = Some(Box::new(sub_m));
+                    break;
+                } else if pos_indices.is_empty() {
+                    return Err(ParseError::UnknownSubcommand(String::from(tok)));
+                }
+            }
+            if pos_cursor < pos_indices.len() {
+                let ai = pos_indices[pos_cursor];
+                entries[ai].count += 1;
+                entries[ai].values.push(String::from(tok));
+                if !self.args[ai].multiple { pos_cursor += 1; }
+                pos = parser_step(pos, len_u32, 1).next_pos;
+            } else {
+                return Err(ParseError::UnexpectedPositional(String::from(tok)));
+            }
+        }
+
+        // Apply default values & verify required arguments via proved `required_args_satisfied`
+        let mut req_present: u32 = 0;
+        let mut idx: usize = 0;
+        while idx < self.args.len() {
+            if entries[idx].count == 0 {
+                if let Some(ref def) = self.args[idx].default_value {
+                    entries[idx].count = 1;
+                    entries[idx].values.push(def.clone());
+                }
+            }
+            if self.args[idx].required && entries[idx].count > 0 && req_present < req_total {
+                req_present += 1;
+            }
+            idx += 1;
+        }
+        if required_args_satisfied(req_total, req_present) == 0 {
+            let mut m: usize = 0;
+            while m < self.args.len() {
+                if self.args[m].required && entries[m].count == 0 {
+                    return Err(ParseError::MissingRequired(self.args[m].id.clone()));
+                }
+                m += 1;
+            }
+        }
+        Ok(Matches { entries, sub_name, sub_matches })
+    }
+}

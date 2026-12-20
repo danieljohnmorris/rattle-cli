@@ -1,0 +1,11 @@
+name: Bug Report
+description: Report a CLI parsing bug, help formatting issue, or unexpected error
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary & Repro Args
+    validations:
+      required: true

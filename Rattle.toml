@@ -1,0 +1,13 @@
+[package]
+name = "rattle_cli"
+version = "0.1.0"
+edition = "2026"
+license = "Apache-2.0"
+repository = "https://github.com/danieljohnmorris/rattle-cli"
+description = "Zero-dependency, AnTT-proved declarative CLI & subcommand parser (clap for Rattle)."
+root = "crates/core/src/lib.rt"
+
+[targets]
+supported = ["arm64-macos", "aarch64-linux", "x86_64-linux"]
+
+[dependencies]

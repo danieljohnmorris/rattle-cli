@@ -1,0 +1,79 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Pure `#![total]` AnTT-proved CLI parsing laws executed directly by `rattle_cli`:
+//!   1. Parser termination: every token step strictly advances `pos <= len`.
+//!   2. Flag uniqueness: registering an already-seen flag strictly signals conflict without shadowing.
+//!   3. Required-arg population: `Ok` iff `satisfied_required == total_required`.
+//!   4. Unknown-flag & `--` discipline: before `--`, dash-prefixed tokens never turn positional;
+//!      after `--`, every token is strictly positional.
+//!   5. Complete `--help` coverage: every registered arg and subcommand is rendered.
+
+pub const TOK_POSITIONAL: u8 = 0;
+pub const TOK_SHORT: u8 = 1;
+pub const TOK_LONG: u8 = 2;
+pub const TOK_TERMINATOR: u8 = 3;
+
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub struct StepResult { pub next_pos: u32, pub remaining: u32 }
+
+pub fn parser_step(pos: u32, len: u32, consumed: u32) -> StepResult
+    requires valid { (pos < len) × (consumed ≥ 1) × (consumed ≤ len - pos) }
+    ensures advances { (result.next_pos > pos) × (result.next_pos ≤ len) }
+    ensures shrinks { result.remaining < len - pos }
+    ensures exact { result.next_pos + result.remaining ≡ len }
+{
+    let next_pos = pos + consumed;
+    StepResult { next_pos, remaining: len - next_pos }
+}
+
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub struct FlagRegStep { pub next_seen: u8, pub conflict: u8 }
+
+pub fn register_flag_state(already_seen: u8) -> FlagRegStep
+    requires valid { already_seen ≤ 1 }
+    ensures bounded { (result.next_seen ≤ 1) × (result.conflict ≤ 1) }
+    ensures detects_dup { (already_seen ≡ 1) → (result.conflict ≡ 1) × (result.next_seen ≡ 1) }
+    ensures records_new { (already_seen ≡ 0) → (result.conflict ≡ 0) × (result.next_seen ≡ 1) }
+{
+    if already_seen == 1 { FlagRegStep { next_seen: 1, conflict: 1 } }
+    else { FlagRegStep { next_seen: 1, conflict: 0 } }
+}
+
+pub fn required_args_satisfied(required_total: u32, required_present: u32) -> u8
+    requires valid { required_present ≤ required_total }
+    ensures is_bool { result ≤ 1 }
+    ensures exact_ok { (result ≡ 1) ↔ (required_present ≡ required_total) }
+{
+    if required_present == required_total { 1 } else { 0 }
+}
+
+pub fn classify_token(b0: u8, b1: u8, len: u32, after_dashdash: u8) -> u8
+    requires valid { after_dashdash ≤ 1 }
+    ensures bounded { result ≤ 3 }
+    ensures post_terminator_is_pos { (after_dashdash ≡ 1) → (result ≡ 0) }
+    ensures exact_terminator { (after_dashdash ≡ 0) × (len ≡ 2) × (b0 ≡ 45) × (b1 ≡ 45) → (result ≡ 3) }
+    ensures dash_flag_never_pos { (after_dashdash ≡ 0) × (len ≥ 2) × (b0 ≡ 45) → (result > 0) }
+{
+    if after_dashdash == 1 { TOK_POSITIONAL }
+    else if len == 2 && b0 == 45 && b1 == 45 { TOK_TERMINATOR }
+    else if len >= 3 && b0 == 45 && b1 == 45 { TOK_LONG }
+    else if len >= 2 && b0 == 45 { TOK_SHORT }
+    else { TOK_POSITIONAL }
+}
+
+pub fn help_coverage_complete(registered: u32, rendered: u32) -> u8
+    ensures is_bool { result ≤ 1 }
+    ensures exact_coverage { (result ≡ 1) ↔ (rendered ≡ registered) }
+{
+    if rendered == registered { 1 } else { 0 }
+}
+
+pub fn short_flag_slot(ch: u8) -> u8
+    ensures bounded { result ≤ 63 }
+{
+    if ch >= b'a' && ch <= b'z' { ch - b'a' }
+    else if ch >= b'A' && ch <= b'Z' { 26 + (ch - b'A') }
+    else if ch >= b'0' && ch <= b'9' { 52 + (ch - b'0') }
+    else { 63 }
+}

@@ -1,0 +1,11 @@
+name: Proof Gap / Verification Issue
+description: Report an unverified CLI invariant or missing negative mutation test
+title: "[Proof]: "
+labels: ["verification"]
+body:
+  - type: textarea
+    id: gap
+    attributes:
+      label: Invariant or Mutation Not Caught
+    validations:
+      required: true

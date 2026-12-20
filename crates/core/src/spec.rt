@@ -1,0 +1,135 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Declarative `Command` & `Arg` schema builder with proved flag-uniqueness validation.
+
+use crate::laws::{register_flag_state, short_flag_slot};
+
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub enum ArgKind { Flag, Option, Positional }
+
+/// Declarative CLI argument specification (`clap::Arg`-familiar).
+#[derive(Clone, Drop)]
+pub struct Arg {
+    pub id: String,
+    pub kind: ArgKind,
+    pub long: Option<String>,
+    pub short: Option<u8>,
+    pub required: bool,
+    pub multiple: bool,
+    pub default_value: Option<String>,
+    pub value_name: String,
+    pub help: String,
+}
+
+impl Arg {
+    pub fn flag(id: &str) -> Arg {
+        Arg {
+            id: String::from(id), kind: ArgKind::Flag, long: Some(String::from(id)),
+            short: None, required: false, multiple: false, default_value: None,
+            value_name: String::new(), help: String::new(),
+        }
+    }
+
+    pub fn option(id: &str) -> Arg {
+        Arg {
+            id: String::from(id), kind: ArgKind::Option, long: Some(String::from(id)),
+            short: None, required: false, multiple: false, default_value: None,
+            value_name: String::from("VALUE"), help: String::new(),
+        }
+    }
+
+    pub fn positional(id: &str) -> Arg {
+        Arg {
+            id: String::from(id), kind: ArgKind::Positional, long: None,
+            short: None, required: false, multiple: false, default_value: None,
+            value_name: String::from(id), help: String::new(),
+        }
+    }
+
+    pub fn long(mut self, name: &str) -> Arg { self.long = Some(String::from(name)); self }
+    pub fn no_long(mut self) -> Arg { self.long = None; self }
+    pub fn short(mut self, ch: u8) -> Arg { self.short = Some(ch); self }
+    pub fn required(mut self, yes: bool) -> Arg { self.required = yes; self }
+    pub fn multiple(mut self, yes: bool) -> Arg { self.multiple = yes; self }
+    pub fn default_value(mut self, val: &str) -> Arg { self.default_value = Some(String::from(val)); self }
+    pub fn value_name(mut self, name: &str) -> Arg { self.value_name = String::from(name); self }
+    pub fn help(mut self, text: &str) -> Arg { self.help = String::from(text); self }
+}
+
+/// Declarative CLI command & nested subcommand builder (`clap::Command`-familiar).
+#[derive(Clone, Drop)]
+pub struct Command {
+    pub name: String,
+    pub version: String,
+    pub about: String,
+    pub args: Vec<Arg>,
+    pub subcommands: Vec<Command>,
+}
+
+impl Command {
+    pub fn new(name: &str) -> Command {
+        Command {
+            name: String::from(name), version: String::new(), about: String::new(),
+            args: Vec::new(), subcommands: Vec::new(),
+        }
+    }
+    pub fn version(mut self, ver: &str) -> Command { self.version = String::from(ver); self }
+    pub fn about(mut self, text: &str) -> Command { self.about = String::from(text); self }
+    pub fn arg(mut self, arg: Arg) -> Command { self.args.push(arg); self }
+    pub fn subcommand(mut self, sub: Command) -> Command { self.subcommands.push(sub); self }
+
+    /// Validate schema uniqueness using proved `register_flag_state` (zero short/long/id/subcommand collisions).
+    #[partial]
+    pub fn validate(&self) -> Result<(), String> {
+        let mut short_mask: u64 = (1u64 << (short_flag_slot(b'h') as u32)) | (1u64 << (short_flag_slot(b'V') as u32));
+
+        let mut i: usize = 0;
+        while i < self.args.len() {
+            let a = &self.args[i];
+            if a.id.is_empty() { return Err(String::from("empty argument id")); }
+            if let Some(ref l) = a.long {
+                if l.as_str() == "help" || l.as_str() == "version" {
+                    return Err(String::from("reserved long flag name"));
+                }
+            }
+            if let Some(ch) = a.short {
+                let slot = short_flag_slot(ch);
+                if slot >= 63 { return Err(String::from("invalid short flag character")); }
+                let bit = 1u64 << (slot as u32);
+                let seen: u8 = if (short_mask & bit) != 0 { 1 } else { 0 };
+                let step = register_flag_state(seen);
+                if step.conflict == 1 { return Err(String::from("duplicate short flag")); }
+                short_mask |= bit;
+            }
+            let mut j: usize = 0;
+            while j < i {
+                if self.args[j].id.as_str() == a.id.as_str() {
+                    return Err(String::from("duplicate argument id"));
+                }
+                if let Some(ref l1) = a.long {
+                    if let Some(ref l2) = self.args[j].long {
+                        if l1.as_str() == l2.as_str() {
+                            return Err(String::from("duplicate long flag"));
+                        }
+                    }
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        let mut s: usize = 0;
+        while s < self.subcommands.len() {
+            let mut k: usize = 0;
+            while k < s {
+                if self.subcommands[k].name.as_str() == self.subcommands[s].name.as_str() {
+                    return Err(String::from("duplicate subcommand name"));
+                }
+                k += 1;
+            }
+            self.subcommands[s].validate()?;
+            s += 1;
+        }
+        Ok(())
+    }
+}

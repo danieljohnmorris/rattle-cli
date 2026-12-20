@@ -1,0 +1,51 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Flagship `rg_like` CLI example built with `rattle_cli`.
+
+use rattle_cli::{Arg, Command, ParseError};
+
+#[partial]
+fn cli() -> Command {
+    Command::new("rg-like")
+        .version("0.1.0")
+        .about("Zero-dependency formally verified CLI search tool demo")
+        .arg(Arg::flag("verbose").short(b'v').multiple(true).help("Verbose diagnostics"))
+        .arg(Arg::option("threads").short(b'j').default_value("4").value_name("N").help("Worker threads"))
+        .subcommand(
+            Command::new("search")
+                .about("Search for a literal pattern")
+                .arg(Arg::flag("ignore-case").short(b'i').help("Case-insensitive match"))
+                .arg(Arg::flag("line-number").short(b'n').help("Print line numbers"))
+                .arg(Arg::option("max-count").short(b'm').value_name("NUM").help("Max matches per file"))
+                .arg(Arg::positional("pattern").required(true).help("Literal pattern"))
+                .arg(Arg::positional("files").multiple(true).help("Files to scan")),
+        )
+}
+
+#[partial]
+fn main() -> u8 {
+    let app = cli();
+    let sample = [
+        "-vv", "-j", "8", "search", "-in", "--max-count=10", "AnTT", "--", "-notes.md", "src/lib.rt",
+    ];
+    match app.try_parse_strs(&sample) {
+        Ok(m) => {
+            println!("verbosity={} threads={}", m.get_count("verbose"), match m.get_one("threads") { Some(s) => s, None => "?" });
+            if let Some(sub) = m.subcommand_matches() {
+                println!(
+                    "sub={} pattern={} ignore_case={} files={}",
+                    match m.subcommand_name() { Some(s) => s, None => "" },
+                    match sub.get_one("pattern") { Some(s) => s, None => "" },
+                    sub.get_flag("ignore-case"),
+                    sub.get_many("files").len()
+                );
+            }
+            println!("\n{}", app.render_help());
+            0
+        }
+        Err(ParseError::HelpRequested(h)) => { println!("{h}"); 0 }
+        Err(ParseError::VersionRequested(v)) => { println!("{v}"); 0 }
+        Err(_) => { println!("parse error"); 1 }
+    }
+}

@@ -1,0 +1,93 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Standalone `#![total]` AnTT verification target for `rattle_cli` (`0 axioms`, `0 holes`).
+
+#![total]
+
+pub const TOK_POSITIONAL: u8 = 0;
+pub const TOK_SHORT: u8 = 1;
+pub const TOK_LONG: u8 = 2;
+pub const TOK_TERMINATOR: u8 = 3;
+
+pub struct StepResult { pub next_pos: u32, pub remaining: u32 }
+
+pub fn parser_step(pos: u32, len: u32, consumed: u32) -> StepResult
+    requires valid { (pos < len) × (consumed ≥ 1) × (consumed ≤ len - pos) }
+    ensures advances { (result.next_pos > pos) × (result.next_pos ≤ len) }
+    ensures shrinks { result.remaining < len - pos }
+    ensures exact { result.next_pos + result.remaining ≡ len }
+{
+    let next_pos = pos + consumed;
+    StepResult { next_pos, remaining: len - next_pos }
+}
+
+pub struct FlagRegStep { pub next_seen: u8, pub conflict: u8 }
+
+pub fn register_flag_state(already_seen: u8) -> FlagRegStep
+    requires valid { already_seen ≤ 1 }
+    ensures bounded { (result.next_seen ≤ 1) × (result.conflict ≤ 1) }
+    ensures detects_dup { (already_seen ≡ 1) → (result.conflict ≡ 1) × (result.next_seen ≡ 1) }
+    ensures records_new { (already_seen ≡ 0) → (result.conflict ≡ 0) × (result.next_seen ≡ 1) }
+{
+    if already_seen == 1 { FlagRegStep { next_seen: 1, conflict: 1 } }
+    else { FlagRegStep { next_seen: 1, conflict: 0 } }
+}
+
+pub fn required_args_satisfied(required_total: u32, required_present: u32) -> u8
+    requires valid { required_present ≤ required_total }
+    ensures is_bool { result ≤ 1 }
+    ensures exact_ok { (result ≡ 1) ↔ (required_present ≡ required_total) }
+{
+    if required_present == required_total { 1 } else { 0 }
+}
+
+pub fn classify_token(b0: u8, b1: u8, len: u32, after_dashdash: u8) -> u8
+    requires valid { after_dashdash ≤ 1 }
+    ensures bounded { result ≤ 3 }
+    ensures post_terminator_is_pos { (after_dashdash ≡ 1) → (result ≡ 0) }
+    ensures exact_terminator { (after_dashdash ≡ 0) × (len ≡ 2) × (b0 ≡ 45) × (b1 ≡ 45) → (result ≡ 3) }
+    ensures dash_flag_never_pos { (after_dashdash ≡ 0) × (len ≥ 2) × (b0 ≡ 45) → (result > 0) }
+{
+    if after_dashdash == 1 {
+        TOK_POSITIONAL
+    } else if len == 2 && b0 == 45 && b1 == 45 {
+        TOK_TERMINATOR
+    } else if len >= 3 && b0 == 45 && b1 == 45 {
+        TOK_LONG
+    } else if len >= 2 && b0 == 45 {
+        TOK_SHORT
+    } else {
+        TOK_POSITIONAL
+    }
+}
+
+pub fn help_coverage_complete(registered: u32, rendered: u32) -> u8
+    ensures is_bool { result ≤ 1 }
+    ensures exact_coverage { (result ≡ 1) ↔ (rendered ≡ registered) }
+{
+    if rendered == registered { 1 } else { 0 }
+}
+
+fn main() -> u8 {
+    let StepResult { next_pos, remaining } = parser_step(0, 5, 2);
+    let FlagRegStep { next_seen: s1, conflict: c1 } = register_flag_state(0);
+    let FlagRegStep { next_seen: s2, conflict: c2 } = register_flag_state(s1);
+    let r_ok = required_args_satisfied(3, 3);
+    let r_bad = required_args_satisfied(3, 2);
+    let t_dd = classify_token(45, 45, 2, 0);
+    let t_pos = classify_token(45, 118, 2, 1);
+    let t_long = classify_token(45, 45, 6, 0);
+    let h_ok = help_coverage_complete(4, 4);
+    let h_bad = help_coverage_complete(4, 3);
+    if next_pos == 2 && remaining == 3
+        && s2 == 1 && c1 == 0 && c2 == 1
+        && r_ok == 1 && r_bad == 0
+        && t_dd == TOK_TERMINATOR && t_pos == TOK_POSITIONAL && t_long == TOK_LONG
+        && h_ok == 1 && h_bad == 0
+    {
+        0
+    } else {
+        1
+    }
+}

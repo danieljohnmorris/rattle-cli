@@ -1,0 +1,12 @@
+[seed]
+name = "rattle_cli"
+version = "0.1.0"
+license = "Apache-2.0"
+repository = "https://github.com/danieljohnmorris/rattle-cli"
+homepage = "https://danieljohnmorris.github.io/rattle-cli/"
+description = "Zero-dependency, AnTT-proved declarative CLI & subcommand parser (clap for Rattle)."
+keywords = ["cli", "args", "clap", "parser", "antt", "verified"]
+entry = "crates/core/src/lib.rt"
+
+[crates]
+rattle_cli = "crates/core/src/lib.rt"

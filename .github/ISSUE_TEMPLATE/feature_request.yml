@@ -1,0 +1,11 @@
+name: Feature Request
+description: Propose a new flag type, parser option, or help customization
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API & Proof Invariant
+    validations:
+      required: true

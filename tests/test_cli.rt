@@ -1,0 +1,103 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+
+//! Comprehensive test suite for `rattle_cli`:
+//!   - Flags (`--flag`, `-f`), combined short flags (`-ivn`), repeated flags (`-vvv`)
+//!   - Options (`--opt=val`, `--opt val`, `-o val`, `-o=val`, `-oval`, defaults, repeated `--include`)
+//!   - Positionals, `--` terminator escaping dash-prefixed filenames (`-- -weird.rt`)
+//!   - Nested subcommands (`search`, `stats`)
+//!   - Structured error variants (`UnknownFlag`, `MissingValue`, `MissingRequired`, `UnknownSubcommand`,
+//!     `InvalidSchema` duplicate short/long collisions)
+//!   - Auto-generated `--help` & `--version` coverage across all registered args & subcommands
+
+use rattle_cli::{Arg, Command, ParseError};
+
+#[partial]
+fn build_rg_cmd() -> Command {
+    Command::new("rg-like")
+        .version("0.1.0")
+        .about("Fast verified pattern search demo built with rattle-cli")
+        .arg(Arg::flag("verbose").short(b'v').multiple(true).help("Increase verbosity"))
+        .arg(Arg::option("threads").short(b'j').default_value("4").value_name("N").help("Worker threads"))
+        .subcommand(
+            Command::new("search")
+                .about("Search files for a pattern")
+                .arg(Arg::flag("ignore-case").short(b'i').help("Case-insensitive matching"))
+                .arg(Arg::flag("line-number").short(b'n').help("Show line numbers"))
+                .arg(Arg::option("max-count").short(b'm').value_name("NUM").help("Stop after NUM matches"))
+                .arg(Arg::option("glob").short(b'g').multiple(true).value_name("GLOB").help("Include file globs"))
+                .arg(Arg::positional("pattern").required(true).help("Search pattern"))
+                .arg(Arg::positional("paths").multiple(true).help("Target files")),
+        )
+        .subcommand(
+            Command::new("stats")
+                .about("Show file statistics")
+                .arg(Arg::positional("dir").required(true).help("Directory path")),
+        )
+}
+
+#[partial]
+fn test_full_parse() -> bool {
+    let cmd = build_rg_cmd();
+    let Ok(m) = cmd.try_parse_strs(&[
+        "-vvv", "--threads=8", "search", "-in", "--max-count", "25", "-g", "*.rt", "-g=*.antt",
+        "lifecycle", "--", "-dash-file.rt", "lib.rt",
+    ]) else { println!("  FAIL: full_parse"); return false; };
+
+    let ok_top = m.get_flag("verbose") && m.get_count("verbose") == 3
+        && m.get_one("threads") == Some("8")
+        && m.subcommand_name() == Some("search");
+    let Some(sub) = m.subcommand_matches() else { return false; };
+    let globs = sub.get_many("glob");
+    let paths = sub.get_many("paths");
+    let ok_sub = sub.get_flag("ignore-case") && sub.get_flag("line-number")
+        && sub.get_one("max-count") == Some("25")
+        && sub.get_one("pattern") == Some("lifecycle")
+        && globs.len() == 2 && globs[0].as_str() == "*.rt" && globs[1].as_str() == "*.antt"
+        && paths.len() == 2 && paths[0].as_str() == "-dash-file.rt" && paths[1].as_str() == "lib.rt";
+    ok_top && ok_sub
+}
+
+#[partial]
+fn test_defaults_and_errors() -> bool {
+    let cmd = build_rg_cmd();
+    // Default threads=4 when omitted
+    let Ok(m) = cmd.try_parse_strs(&["stats", "/tmp"]) else { return false; };
+    if m.get_one("threads") != Some("4") || m.subcommand_name() != Some("stats") { return false; }
+
+    // Unknown flag rejected
+    let u_ok = match cmd.try_parse_strs(&["--bogus"]) { Err(ParseError::UnknownFlag(_)) => true, _ => false };
+    // Missing option value rejected
+    let mv_ok = match cmd.try_parse_strs(&["--threads"]) { Err(ParseError::MissingValue(_)) => true, _ => false };
+    // Missing required positional rejected
+    let mr_ok = match cmd.try_parse_strs(&["search", "-i"]) { Err(ParseError::MissingRequired(ref s)) => s.as_str() == "pattern", _ => false };
+    // Unknown subcommand rejected
+    let us_ok = match cmd.try_parse_strs(&["deploy"]) { Err(ParseError::UnknownSubcommand(_)) => true, _ => false };
+    // Duplicate short flag schema collision rejected
+    let dup = Command::new("bad")
+        .arg(Arg::flag("alpha").short(b'a'))
+        .arg(Arg::flag("append").short(b'a'));
+    let dup_ok = match dup.try_parse_strs(&[]) { Err(ParseError::InvalidSchema(_)) => true, _ => false };
+
+    // Help & version rendering covers all registered entries
+    let help_ok = match cmd.try_parse_strs(&["--help"]) {
+        Err(ParseError::HelpRequested(ref txt)) => {
+            txt.as_str().contains("--verbose") && txt.as_str().contains("--threads")
+                && txt.as_str().contains("search") && txt.as_str().contains("stats")
+        }
+        _ => false,
+    };
+    let ver_ok = match cmd.try_parse_strs(&["-V"]) {
+        Err(ParseError::VersionRequested(ref txt)) => txt.as_str() == "rg-like 0.1.0",
+        _ => false,
+    };
+    u_ok && mv_ok && mr_ok && us_ok && dup_ok && help_ok && ver_ok
+}
+
+#[partial]
+fn main() -> u8 {
+    if !test_full_parse() { println!("FAIL: test_full_parse"); return 1; }
+    if !test_defaults_and_errors() { println!("FAIL: test_defaults_and_errors"); return 2; }
+    println!("PASS: rattle-cli v0.1.0 full parser, subcommand, terminator, schema & help suite");
+    0
+}
