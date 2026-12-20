@@ -82,7 +82,8 @@ impl Command {
     /// Validate schema uniqueness using proved `register_flag_state` (zero short/long/id/subcommand collisions).
     #[partial]
     pub fn validate(&self) -> Result<(), String> {
-        let mut short_mask: u64 = (1u64 << (short_flag_slot(b'h') as u32)) | (1u64 << (short_flag_slot(b'V') as u32));
+        let mut short_mask: u64 = 1u64.wrapping_shl(short_flag_slot(b'h') as u32)
+            | 1u64.wrapping_shl(short_flag_slot(b'V') as u32);
 
         let mut i: usize = 0;
         while i < self.args.len() {
@@ -96,14 +97,14 @@ impl Command {
             if let Some(ch) = a.short {
                 let slot = short_flag_slot(ch);
                 if slot >= 63 { return Err(String::from("invalid short flag character")); }
-                let bit = 1u64 << (slot as u32);
+                let bit = 1u64.wrapping_shl(slot as u32);
                 let seen: u8 = if (short_mask & bit) != 0 { 1 } else { 0 };
                 let step = register_flag_state(seen);
                 if step.conflict == 1 { return Err(String::from("duplicate short flag")); }
                 short_mask |= bit;
             }
             let mut j: usize = 0;
-            while j < i {
+            while j < i && j < self.args.len() {
                 if self.args[j].id.as_str() == a.id.as_str() {
                     return Err(String::from("duplicate argument id"));
                 }
@@ -114,21 +115,21 @@ impl Command {
                         }
                     }
                 }
-                j += 1;
+                j = j.saturating_add(1);
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
         let mut s: usize = 0;
         while s < self.subcommands.len() {
             let mut k: usize = 0;
-            while k < s {
+            while k < s && k < self.subcommands.len() {
                 if self.subcommands[k].name.as_str() == self.subcommands[s].name.as_str() {
                     return Err(String::from("duplicate subcommand name"));
                 }
-                k += 1;
+                k = k.saturating_add(1);
             }
             self.subcommands[s].validate()?;
-            s += 1;
+            s = s.saturating_add(1);
         }
         Ok(())
     }
