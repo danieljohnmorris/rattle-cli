@@ -89,10 +89,12 @@ impl Command {
                     out.push_str("    ");
                     out.push_str(self.args[o].help.as_str());
                 }
-                if let Some(ref def) = self.args[o].default_value {
-                    out.push_str(" [default: ");
-                    out.push_str(def.as_str());
-                    out.push(']');
+                if !self.args[o].hide_default_value {
+                    if let Some(ref def) = self.args[o].default_value {
+                        out.push_str(" [default: ");
+                        out.push_str(def.as_str());
+                        out.push(']');
+                    }
                 }
                 out.push('\n');
                 rendered_args = rendered_args.saturating_add(1);

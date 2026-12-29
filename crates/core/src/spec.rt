@@ -18,6 +18,7 @@ pub struct Arg {
     pub required: bool,
     pub multiple: bool,
     pub default_value: Option<String>,
+    pub hide_default_value: bool,
     pub value_name: String,
     pub help: String,
 }
@@ -27,7 +28,7 @@ impl Arg {
         Arg {
             id: String::from(id), kind: ArgKind::Flag, long: Some(String::from(id)),
             short: None, required: false, multiple: false, default_value: None,
-            value_name: String::new(), help: String::new(),
+            hide_default_value: false, value_name: String::new(), help: String::new(),
         }
     }
 
@@ -35,7 +36,7 @@ impl Arg {
         Arg {
             id: String::from(id), kind: ArgKind::Option, long: Some(String::from(id)),
             short: None, required: false, multiple: false, default_value: None,
-            value_name: String::from("VALUE"), help: String::new(),
+            hide_default_value: false, value_name: String::from("VALUE"), help: String::new(),
         }
     }
 
@@ -43,7 +44,7 @@ impl Arg {
         Arg {
             id: String::from(id), kind: ArgKind::Positional, long: None,
             short: None, required: false, multiple: false, default_value: None,
-            value_name: String::from(id), help: String::new(),
+            hide_default_value: false, value_name: String::from(id), help: String::new(),
         }
     }
 
@@ -53,6 +54,7 @@ impl Arg {
     pub fn required(mut self, yes: bool) -> Arg { self.required = yes; self }
     pub fn multiple(mut self, yes: bool) -> Arg { self.multiple = yes; self }
     pub fn default_value(mut self, val: &str) -> Arg { self.default_value = Some(String::from(val)); self }
+    pub fn hide_default_value(mut self, yes: bool) -> Arg { self.hide_default_value = yes; self }
     pub fn value_name(mut self, name: &str) -> Arg { self.value_name = String::from(name); self }
     pub fn help(mut self, text: &str) -> Arg { self.help = String::from(text); self }
 }
@@ -84,12 +86,40 @@ impl Command {
     pub fn validate(&self) -> Result<(), String> {
         let mut short_mask: u64 = 1u64.wrapping_shl(short_flag_slot(b'h') as u32)
             | 1u64.wrapping_shl(short_flag_slot(b'V') as u32);
+        let mut seen_variadic_pos = false;
+        let mut seen_optional_pos = false;
 
         let mut i: usize = 0;
         while i < self.args.len() {
             let a = &self.args[i];
             if a.id.is_empty() { return Err(String::from("empty argument id")); }
+            if a.kind == ArgKind::Flag {
+                if let Some(ref def) = a.default_value {
+                    if def.as_str() != "true" && def.as_str() != "false" {
+                        return Err(String::from("flag default must be 'true' or 'false'"));
+                    }
+                }
+            }
+            if a.kind == ArgKind::Positional {
+                if seen_variadic_pos {
+                    return Err(String::from("variadic positional must be last"));
+                }
+                if a.required && seen_optional_pos {
+                    return Err(String::from("required positional cannot follow optional positional"));
+                }
+                if a.multiple { seen_variadic_pos = true; }
+                if !a.required { seen_optional_pos = true; }
+            } else if a.long.is_none() && a.short.is_none() {
+                return Err(String::from("flag or option must have long or short name"));
+            }
             if let Some(ref l) = a.long {
+                if l.is_empty() { return Err(String::from("empty long flag name")); }
+                let lb = l.as_bytes();
+                let mut bi: usize = 0;
+                while bi < lb.len() {
+                    if lb[bi] == b'=' { return Err(String::from("long flag name cannot contain '='")); }
+                    bi = bi.saturating_add(1);
+                }
                 if l.as_str() == "help" || l.as_str() == "version" {
                     return Err(String::from("reserved long flag name"));
                 }

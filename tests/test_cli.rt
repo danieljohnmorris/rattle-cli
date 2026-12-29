@@ -95,9 +95,134 @@ fn test_defaults_and_errors() -> bool {
 }
 
 #[partial]
+fn test_security_regressions() -> bool {
+    let cmd = build_rg_cmd();
+
+    // 1. Option must NOT consume `--` terminator or flags as its value
+    let dd_long = match cmd.try_parse_strs(&["--threads", "--", "-file"]) {
+        Err(ParseError::MissingValue(_)) => true, _ => false,
+    };
+    let dd_short = match cmd.try_parse_strs(&["-j", "--", "-file"]) {
+        Err(ParseError::MissingValue(_)) => true, _ => false,
+    };
+    let flag_long = match cmd.try_parse_strs(&["--threads", "--help"]) {
+        Err(ParseError::MissingValue(_)) => true, _ => false,
+    };
+    let flag_short = match cmd.try_parse_strs(&["-j", "-v"]) {
+        Err(ParseError::MissingValue(_)) => true, _ => false,
+    };
+    // Inline `--opt=--` and single `-` (stdin) remain valid values
+    let inline_ok = match cmd.try_parse_strs(&["--threads=--", "stats", "/tmp"]) {
+        Ok(m) => m.get_one("threads") == Some("--"),
+        Err(_) => false,
+    };
+    let stdin_ok = match cmd.try_parse_strs(&["--threads", "-", "stats", "/tmp"]) {
+        Ok(m) => m.get_one("threads") == Some("-"),
+        Err(_) => false,
+    };
+    if !(dd_long && dd_short && flag_long && flag_short && inline_ok && stdin_ok) {
+        println!("  FAIL: option terminator/flag consumption");
+        return false;
+    }
+
+    // 2. Flag default "false" must NOT activate absent flag; "true" activates; invalid rejected
+    let flag_cmd = Command::new("flags")
+        .arg(Arg::flag("force").default_value("false"))
+        .arg(Arg::flag("color").default_value("true"));
+    let Ok(fm) = flag_cmd.try_parse_strs(&[]) else {
+        println!("  FAIL: flag default parse");
+        return false;
+    };
+    if fm.get_flag("force") || fm.get_count("force") != 0 || !fm.get_flag("color") {
+        println!("  FAIL: flag default semantics");
+        return false;
+    }
+    let bad_flag_def = Command::new("bad").arg(Arg::flag("force").default_value("maybe"));
+    let bad_def_ok = match bad_flag_def.try_parse_strs(&[]) {
+        Err(ParseError::InvalidSchema(_)) => true, _ => false,
+    };
+    if !bad_def_ok {
+        println!("  FAIL: invalid flag default not rejected");
+        return false;
+    }
+
+    // 3. Variadic positional must NOT silently dispatch subcommand on 2nd token
+    let var_cmd = Command::new("tool")
+        .arg(Arg::positional("files").multiple(true))
+        .subcommand(Command::new("stats").arg(Arg::positional("dir").required(true)));
+    let Ok(vm) = var_cmd.try_parse_strs(&["report.txt", "stats"]) else {
+        println!("  FAIL: variadic positional + subcommand name parse");
+        return false;
+    };
+    let files = vm.get_many("files");
+    if vm.subcommand_name().is_some() || files.len() != 2
+        || files[0].as_str() != "report.txt" || files[1].as_str() != "stats"
+    {
+        println!("  FAIL: variadic positional dispatched subcommand");
+        return false;
+    }
+    let Ok(sm) = var_cmd.try_parse_strs(&["stats", "/tmp"]) else {
+        println!("  FAIL: direct subcommand dispatch broken");
+        return false;
+    };
+    if sm.subcommand_name() != Some("stats") {
+        println!("  FAIL: direct subcommand name mismatch");
+        return false;
+    }
+
+    // 4. Repeated non-repeatable option/flag rejected
+    let dup_opt = match cmd.try_parse_strs(&["--threads=4", "--threads=16", "stats", "/tmp"]) {
+        Err(ParseError::DuplicateArg(_)) => true, _ => false,
+    };
+    let dup_short_flag = match cmd.try_parse_strs(&["search", "-ii", "pat"]) {
+        Err(ParseError::DuplicateArg(_)) => true, _ => false,
+    };
+    if !(dup_opt && dup_short_flag) {
+        println!("  FAIL: duplicate non-repeatable arg not rejected");
+        return false;
+    }
+
+    // 5. Schema validation: variadic-not-last, optional-before-required, unaddressable, '=' in long
+    let bad_var = Command::new("bad")
+        .arg(Arg::positional("files").multiple(true))
+        .arg(Arg::positional("dest").required(true));
+    let bad_opt_req = Command::new("bad")
+        .arg(Arg::positional("src"))
+        .arg(Arg::positional("dest").required(true));
+    let bad_unaddr = Command::new("bad").arg(Arg::option("out").no_long());
+    let bad_eq = Command::new("bad").arg(Arg::option("out").long("out=file"));
+    let schema_ok = match bad_var.try_parse_strs(&[]) { Err(ParseError::InvalidSchema(_)) => true, _ => false }
+        && match bad_opt_req.try_parse_strs(&[]) { Err(ParseError::InvalidSchema(_)) => true, _ => false }
+        && match bad_unaddr.try_parse_strs(&[]) { Err(ParseError::InvalidSchema(_)) => true, _ => false }
+        && match bad_eq.try_parse_strs(&[]) { Err(ParseError::InvalidSchema(_)) => true, _ => false };
+    if !schema_ok {
+        println!("  FAIL: schema validation rules");
+        return false;
+    }
+
+    // 6. hide_default_value suppresses sensitive defaults from --help
+    let sec_cmd = Command::new("sec")
+        .arg(Arg::option("token").default_value("s3cr3t-tok").hide_default_value(true));
+    let help_hides = match sec_cmd.try_parse_strs(&["--help"]) {
+        Err(ParseError::HelpRequested(ref txt)) => !txt.as_str().contains("s3cr3t-tok"),
+        _ => false,
+    };
+    let val_still_applied = match sec_cmd.try_parse_strs(&[]) {
+        Ok(m) => m.get_one("token") == Some("s3cr3t-tok"),
+        Err(_) => false,
+    };
+    if !(help_hides && val_still_applied) {
+        println!("  FAIL: hide_default_value");
+        return false;
+    }
+    true
+}
+
+#[partial]
 fn main() -> u8 {
     if !test_full_parse() { println!("FAIL: test_full_parse"); return 1; }
     if !test_defaults_and_errors() { println!("FAIL: test_defaults_and_errors"); return 2; }
+    if !test_security_regressions() { println!("FAIL: test_security_regressions"); return 3; }
     println!("PASS: rattle-cli v0.1.0 full parser, subcommand, terminator, schema & help suite");
     0
 }

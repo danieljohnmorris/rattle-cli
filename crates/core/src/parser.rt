@@ -17,6 +17,7 @@ pub enum ParseError {
     MissingRequired(String),
     UnknownSubcommand(String),
     UnexpectedPositional(String),
+    DuplicateArg(String),
     HelpRequested(String),
     VersionRequested(String),
     InvalidSchema(String),
@@ -155,6 +156,14 @@ fn split_eq(s: &str) -> Option<(&str, &str)> {
     None
 }
 
+fn classify_str(tok: &str, after_dd: u8) -> u8 {
+    let tb = tok.as_bytes();
+    let b0 = if tb.len() > 0 { tb[0] } else { 0 };
+    let b1 = if tb.len() > 1 { tb[1] } else { 0 };
+    let tlen: u32 = if tb.len() > 0x7fff_ffff { 0x7fff_ffff } else { tb.len() as u32 };
+    classify_token(b0, b1, tlen, after_dd & 1)
+}
+
 fn advance_pos(pos: u32, len: u32, consumed: u32) -> u32 {
     if pos < len && consumed >= 1 && consumed <= len - pos {
         parser_step(pos, len, consumed).next_pos
@@ -198,16 +207,13 @@ impl Command {
         let mut pos: u32 = 0;
         let mut after_dd: u8 = 0;
         let mut pos_cursor: usize = 0;
+        let mut any_positional = false;
         let mut sub_name: Option<String> = None;
         let mut sub_matches: Option<Box<Matches>> = None;
 
         while pos < len_u32 && (pos as usize) < tokens.len() {
             let tok = tokens[pos as usize].as_str();
-            let tb = tok.as_bytes();
-            let b0 = if tb.len() > 0 { tb[0] } else { 0 };
-            let b1 = if tb.len() > 1 { tb[1] } else { 0 };
-            let tlen: u32 = if tb.len() > 0x7fff_ffff { 0x7fff_ffff } else { tb.len() as u32 };
-            let kind = classify_token(b0, b1, tlen, after_dd & 1);
+            let kind = classify_str(tok, after_dd);
 
             if kind == TOK_TERMINATOR {
                 after_dd = 1;
@@ -226,6 +232,9 @@ impl Command {
                 if ai >= self.args.len() || ai >= entries.len() {
                     return Err(ParseError::InvalidSchema(String::from("arg index out of bounds")));
                 }
+                if !self.args[ai].multiple && entries[ai].count > 0 {
+                    return Err(ParseError::DuplicateArg(String::from(tok)));
+                }
                 if self.args[ai].kind == ArgKind::Flag {
                     if inline_val.is_some() { return Err(ParseError::UnknownFlag(String::from(tok))); }
                     entries[ai].count = entries[ai].count.saturating_add(1);
@@ -237,6 +246,9 @@ impl Command {
                 } else {
                     let next_i = (pos as usize).saturating_add(1);
                     if next_i >= tokens.len() { return Err(ParseError::MissingValue(String::from(tok))); }
+                    if classify_str(tokens[next_i].as_str(), 0) != TOK_POSITIONAL {
+                        return Err(ParseError::MissingValue(String::from(tok)));
+                    }
                     entries[ai].count = entries[ai].count.saturating_add(1);
                     entries[ai].values.push(tokens[next_i].clone());
                     pos = advance_pos(pos, len_u32, 2);
@@ -256,6 +268,9 @@ impl Command {
                     if ai >= self.args.len() || ai >= entries.len() {
                         return Err(ParseError::InvalidSchema(String::from("arg index out of bounds")));
                     }
+                    if !self.args[ai].multiple && entries[ai].count > 0 {
+                        return Err(ParseError::DuplicateArg(String::from(tok)));
+                    }
                     if self.args[ai].kind == ArgKind::Flag {
                         entries[ai].count = entries[ai].count.saturating_add(1);
                         k = k.saturating_add(1);
@@ -269,6 +284,9 @@ impl Command {
                         } else {
                             let next_i = (pos as usize).saturating_add(1);
                             if next_i >= tokens.len() { return Err(ParseError::MissingValue(String::from(tok))); }
+                            if classify_str(tokens[next_i].as_str(), 0) != TOK_POSITIONAL {
+                                return Err(ParseError::MissingValue(String::from(tok)));
+                            }
                             entries[ai].count = entries[ai].count.saturating_add(1);
                             entries[ai].values.push(tokens[next_i].clone());
                             consumed = 2;
@@ -280,7 +298,7 @@ impl Command {
                 continue;
             }
             // TOK_POSITIONAL: check subcommands first when before `--` and no positionals matched yet
-            if after_dd == 0 && !self.subcommands.is_empty() && pos_cursor == 0 {
+            if after_dd == 0 && !self.subcommands.is_empty() && !any_positional {
                 if let Some(si) = find_subcommand(self, tok) {
                     if si < self.subcommands.len() {
                         let next_i = (pos as usize).saturating_add(1);
@@ -301,6 +319,7 @@ impl Command {
                 }
                 entries[ai].count = entries[ai].count.saturating_add(1);
                 entries[ai].values.push(String::from(tok));
+                any_positional = true;
                 if !self.args[ai].multiple { pos_cursor = pos_cursor.saturating_add(1); }
                 pos = advance_pos(pos, len_u32, 1);
             } else {
@@ -314,8 +333,15 @@ impl Command {
         while idx < self.args.len() && idx < entries.len() {
             if entries[idx].count == 0 {
                 if let Some(ref def) = self.args[idx].default_value {
-                    entries[idx].count = 1;
-                    entries[idx].values.push(def.clone());
+                    if self.args[idx].kind == ArgKind::Flag {
+                        if def.as_str() == "true" {
+                            entries[idx].count = 1;
+                            entries[idx].values.push(def.clone());
+                        }
+                    } else {
+                        entries[idx].count = 1;
+                        entries[idx].values.push(def.clone());
+                    }
                 }
             }
             if self.args[idx].required && entries[idx].count > 0 && req_present < req_total {
