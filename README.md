@@ -1,10 +1,11 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="rattle-cli v0.1.0 architecture banner" width="980">
+  <img src="docs/assets/banner.svg" alt="rattle-cli v0.2.0 architecture banner" width="980">
 </p>
 
 <p align="center">
   <a href="https://danieljohnmorris.github.io/rattle-cli/"><img src="https://img.shields.io/badge/docs-rattle--cli-C25120?style=flat-square" alt="Docs"></a>
-  <a href="https://maraca.dev"><img src="https://img.shields.io/badge/maraca.dev-VERIFIED-1B6B4A?style=flat-square" alt="maraca.dev Verified"></a>
+  <a href="https://maraca.dev/#/seeds/rattle_cli"><img src="https://maraca.dev/badge/rattle_cli.svg" alt="rattle_cli proof"></a>
+  <a href="https://maraca.dev/#/seeds/rattle_cli"><img src="https://maraca.dev/badge/rattle_cli.svg?metric=score" alt="rattle_cli score"></a>
   <img src="https://img.shields.io/badge/AnTT-0%20axioms%20%7C%205%2F5%20neg%20tests-1B6B4A?style=flat-square" alt="AnTT Verified">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="Apache-2.0">
 </p>
