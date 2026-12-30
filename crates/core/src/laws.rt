@@ -17,11 +17,10 @@ pub const TOK_TERMINATOR: u8 = 3;
 #[derive(Clone, Copy, Drop, PartialEq, Eq)]
 pub struct StepResult { pub next_pos: u32, pub remaining: u32 }
 
+#[total]
 pub fn parser_step(pos: u32, len: u32, consumed: u32) -> StepResult
     requires valid { (pos < len) × (consumed ≥ 1) × (consumed ≤ len - pos) }
-    ensures advances { (result.next_pos > pos) × (result.next_pos ≤ len) }
-    ensures shrinks { result.remaining < len - pos }
-    ensures exact { result.next_pos + result.remaining ≡ len }
+    ensures exact { (result.next_pos ≡ pos + consumed) × (result.remaining ≡ len - (pos + consumed)) }
 {
     let next_pos = pos + consumed;
     StepResult { next_pos, remaining: len - next_pos }
@@ -30,30 +29,32 @@ pub fn parser_step(pos: u32, len: u32, consumed: u32) -> StepResult
 #[derive(Clone, Copy, Drop, PartialEq, Eq)]
 pub struct FlagRegStep { pub next_seen: u8, pub conflict: u8 }
 
+#[total]
 pub fn register_flag_state(already_seen: u8) -> FlagRegStep
     requires valid { already_seen ≤ 1 }
-    ensures bounded { (result.next_seen ≤ 1) × (result.conflict ≤ 1) }
-    ensures detects_dup { (already_seen ≡ 1) → (result.conflict ≡ 1) × (result.next_seen ≡ 1) }
-    ensures records_new { (already_seen ≡ 0) → (result.conflict ≡ 0) × (result.next_seen ≡ 1) }
+    ensures exact { (result.next_seen ≡ 1) × (result.conflict ≡ already_seen) }
 {
     if already_seen == 1 { FlagRegStep { next_seen: 1, conflict: 1 } }
     else { FlagRegStep { next_seen: 1, conflict: 0 } }
 }
 
+#[total]
 pub fn required_args_satisfied(required_total: u32, required_present: u32) -> u8
     requires valid { required_present ≤ required_total }
-    ensures is_bool { result ≤ 1 }
-    ensures exact_ok { (result ≡ 1) ↔ (required_present ≡ required_total) }
+    ensures exact { result ≡ cond (eqb required_present required_total) 1 0 }
 {
     if required_present == required_total { 1 } else { 0 }
 }
 
+#[total]
 pub fn classify_token(b0: u8, b1: u8, len: u32, after_dashdash: u8) -> u8
     requires valid { after_dashdash ≤ 1 }
-    ensures bounded { result ≤ 3 }
-    ensures post_terminator_is_pos { (after_dashdash ≡ 1) → (result ≡ 0) }
-    ensures exact_terminator { (after_dashdash ≡ 0) × (len ≡ 2) × (b0 ≡ 45) × (b1 ≡ 45) → (result ≡ 3) }
-    ensures dash_flag_never_pos { (after_dashdash ≡ 0) × (len ≥ 2) × (b0 ≡ 45) → (result > 0) }
+    ensures exact {
+        result ≡ cond (eqb after_dashdash 1) 0
+            (cond (eqb len 2 && eqb b0 45 && eqb b1 45) 3
+                (cond (ltb 2 len && eqb b0 45 && eqb b1 45) 2
+                    (cond (ltb 1 len && eqb b0 45) 1 0)))
+    }
 {
     if after_dashdash == 1 { TOK_POSITIONAL }
     else if len == 2 && b0 == 45 && b1 == 45 { TOK_TERMINATOR }
@@ -62,15 +63,20 @@ pub fn classify_token(b0: u8, b1: u8, len: u32, after_dashdash: u8) -> u8
     else { TOK_POSITIONAL }
 }
 
+#[total]
 pub fn help_coverage_complete(registered: u32, rendered: u32) -> u8
-    ensures is_bool { result ≤ 1 }
-    ensures exact_coverage { (result ≡ 1) ↔ (rendered ≡ registered) }
+    ensures exact { result ≡ cond (eqb rendered registered) 1 0 }
 {
     if rendered == registered { 1 } else { 0 }
 }
 
+#[total]
 pub fn short_flag_slot(ch: u8) -> u8
-    ensures bounded { result ≤ 63 }
+    ensures exact {
+        result ≡ cond (ltb 96 ch && ltb ch 123) (ch - 97)
+            (cond (ltb 64 ch && ltb ch 91) (26 + (ch - 65))
+                (cond (ltb 47 ch && ltb ch 58) (52 + (ch - 48)) 63))
+    }
 {
     if ch >= b'a' && ch <= b'z' { ch - b'a' }
     else if ch >= b'A' && ch <= b'Z' { 26 + (ch - b'A') }

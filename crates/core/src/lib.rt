@@ -15,3 +15,55 @@ pub use laws::{
 };
 pub use parser::{Matches, ParseError};
 pub use spec::{Arg, ArgKind, Command};
+
+#[test]
+fn test_cli_laws_token_classification() {
+    assert_eq!(classify_token(b'-', b'-', 2, 0), TOK_TERMINATOR);
+    assert_eq!(classify_token(b'-', b'-', 6, 0), TOK_LONG);
+    assert_eq!(classify_token(b'-', b'v', 2, 0), TOK_SHORT);
+    assert_eq!(classify_token(b'-', b'v', 2, 1), TOK_POSITIONAL);
+    assert_eq!(classify_token(b'f', b'o', 3, 0), TOK_POSITIONAL);
+}
+
+#[test]
+fn test_cli_laws_step_and_flags() {
+    let s = parser_step(1, 5, 2);
+    assert_eq!(s.next_pos, 3);
+    assert_eq!(s.remaining, 2);
+    assert_eq!(register_flag_state(0), FlagRegStep { next_seen: 1, conflict: 0 });
+    assert_eq!(register_flag_state(1), FlagRegStep { next_seen: 1, conflict: 1 });
+    assert_eq!(required_args_satisfied(3, 3), 1);
+    assert_eq!(required_args_satisfied(3, 2), 0);
+    assert_eq!(help_coverage_complete(4, 4), 1);
+}
+
+#[test]
+fn test_cli_short_flag_slots() {
+    assert_eq!(short_flag_slot(b'a'), 0);
+    assert_eq!(short_flag_slot(b'z'), 25);
+    assert_eq!(short_flag_slot(b'A'), 26);
+    assert_eq!(short_flag_slot(b'Z'), 51);
+    assert_eq!(short_flag_slot(b'0'), 52);
+    assert_eq!(short_flag_slot(b'9'), 61);
+    assert_eq!(short_flag_slot(b'?'), 63);
+}
+
+#[test]
+fn test_cli_parse_flags_and_positional() {
+    let cmd = Command::new("demo")
+        .arg(Arg::flag("verbose").short(b'v'))
+        .arg(Arg::option("port").short(b'p').default_value("8080"))
+        .arg(Arg::positional("file").required(true));
+    let m = cmd.try_parse_strs(&["-v", "--port", "9090", "app.rt"]).unwrap();
+    assert!(m.get_flag("verbose"));
+    assert_eq!(m.get_one("port"), Some("9090"));
+    assert_eq!(m.get_one("file"), Some("app.rt"));
+}
+
+#[test]
+fn test_cli_dashdash_terminator_and_unknown_flag() {
+    let cmd = Command::new("demo").arg(Arg::positional("target").required(true));
+    let m = cmd.try_parse_strs(&["--", "--literal"]).unwrap();
+    assert_eq!(m.get_one("target"), Some("--literal"));
+    assert!(cmd.try_parse_strs(&["--unknown"]).is_err());
+}

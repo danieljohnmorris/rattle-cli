@@ -1,6 +1,6 @@
 {
   "name": "rattle_cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency, AnTT-proved declarative CLI & subcommand parser (clap for Rattle).",
   "license": "Apache-2.0",
   "repository": "https://github.com/danieljohnmorris/rattle-cli",

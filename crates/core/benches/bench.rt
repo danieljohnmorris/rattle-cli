@@ -1,0 +1,24 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+use rattle_cli::{classify_token, parser_step, short_flag_slot};
+use std::time::Instant;
+
+#[partial]
+fn main() {
+    let n: u64 = 200_000;
+    let mut acc: u64 = 0;
+    let t0 = Instant::now();
+    let mut i: u64 = 0;
+    while i < n {
+        let ch = b'a' + ((i % 26) as u8);
+        let slot = short_flag_slot(ch);
+        let tok = classify_token(b'-', ch, 2, (i & 1) as u8);
+        let st = parser_step(0, 10, 1);
+        assert_eq!(st.remaining, 9);
+        acc = acc.wrapping_add(slot as u64 ^ tok as u64 ^ st.next_pos as u64);
+        i += 1;
+    }
+    let ns = (t0.elapsed().as_nanos() as u64) / n;
+    println!("BENCH cli_classify_and_slot {}", if ns == 0 { 1 } else { ns });
+    if acc == 0xdead_beef_cafe_babe { println!("{}", acc); }
+}
